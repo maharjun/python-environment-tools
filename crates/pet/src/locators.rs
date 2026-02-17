@@ -1,7 +1,7 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
-use log::{info, trace};
+use log::{info, trace, warn};
 use pet_conda::Conda;
 use pet_core::arch::Architecture;
 use pet_core::env::PythonEnv;
@@ -101,13 +101,21 @@ pub fn identify_python_environment_using_locators(
     global_env_search_paths: &[PathBuf],
 ) -> Option<PythonEnvironment> {
     let executable = env.executable.clone();
+    warn!("[PET-DEBUG]     identify_locators: exe={:?} prefix={:?}", executable, env.prefix);
     trace!(
         "Identifying Python environment using locators: {:?}",
         executable
     );
-    if let Some(env) = locators.iter().find_map(|loc| loc.try_from(env)) {
+    if let Some(env) = locators.iter().find_map(|loc| {
+        let result = loc.try_from(env);
+        if result.is_some() {
+            warn!("[PET-DEBUG]       MATCHED by {:?} => kind={:?}, name={:?}", loc.get_kind(), result.as_ref().map(|e| e.kind), result.as_ref().and_then(|e| e.name.clone()));
+        }
+        result
+    }) {
         return Some(env);
     }
+    warn!("[PET-DEBUG]       No locator matched for {:?}, trying resolve...", executable);
     trace!(
         "Failed to identify Python environment using locators, now trying to resolve: {:?}",
         executable

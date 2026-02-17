@@ -58,6 +58,7 @@ pub fn find_and_report_envs(
     let environment_directories = configuration.environment_directories.unwrap_or_default();
     let workspace_directories = configuration.workspace_directories.unwrap_or_default();
     let executables = configuration.executables.unwrap_or_default();
+    warn!("[PET-DEBUG] find_and_report_envs: workspace_directories={:?}, environment_directories={:?}, executables={:?}", workspace_directories, environment_directories, executables);
     let search_global = match search_scope {
         Some(SearchScope::Global(_)) => true,
         Some(SearchScope::Workspace) => false,
@@ -255,6 +256,8 @@ pub fn find_python_environments_in_workspace_folder_recursive(
     global_env_search_paths: &[PathBuf],
     environment_directories: &[PathBuf],
 ) {
+    warn!("[PET-DEBUG] === Workspace folder recursive scan: {:?} ===", workspace_folder);
+
     // When searching in a directory, give preference to some paths.
     let mut paths_to_search_first = vec![
         // Possible this is a virtual env
@@ -275,6 +278,8 @@ pub fn find_python_environments_in_workspace_folder_recursive(
             .for_each(|p| paths_to_search_first.push(p));
     }
 
+    warn!("[PET-DEBUG] Priority paths: {:?}", paths_to_search_first);
+
     // Possible this is an environment.
     find_python_environments_in_paths_with_locators(
         paths_to_search_first.clone(),
@@ -286,16 +291,25 @@ pub fn find_python_environments_in_workspace_folder_recursive(
 
     // If this is a virtual env folder, no need to scan this.
     // Note: calling is_pixi_env after is_conda_env is redundant but kept for consistency.
-    if is_virtualenv_dir(workspace_folder)
-        || is_conda_env(workspace_folder)
-        || is_pixi_env(workspace_folder)
-    {
+    let is_venv = is_virtualenv_dir(workspace_folder);
+    let is_conda = is_conda_env(workspace_folder);
+    let is_pixi = is_pixi_env(workspace_folder);
+    if is_venv || is_conda || is_pixi {
+        warn!("[PET-DEBUG] EARLY RETURN: workspace_folder detected as env (venv={}, conda={}, pixi={})", is_venv, is_conda, is_pixi);
         return;
     }
+
+    warn!("[PET-DEBUG] Scanning subdirectories of {:?}", workspace_folder);
     if let Ok(reader) = fs::read_dir(workspace_folder) {
         for folder in reader
             .filter_map(Result::ok)
-            .filter(|d| d.file_type().is_ok_and(|f| f.is_dir()))
+            .filter(|d| {
+                let is_dir = d.file_type().is_ok_and(|f| f.is_dir());
+                if !is_dir {
+                    warn!("[PET-DEBUG]   Skipping non-dir: {:?}", d.path());
+                }
+                is_dir
+            })
             .map(|p| p.path())
             .filter(|p| {
                 // If this directory is a sub directory or is in the environment_directories, then do not search in this directory.
@@ -305,13 +319,27 @@ pub fn find_python_environments_in_workspace_folder_recursive(
                 if environment_directories.iter().any(|d| p.starts_with(d)) {
                     return true;
                 }
-                should_search_for_environments_in_path(p)
+                let should_search = should_search_for_environments_in_path(p);
+                if !should_search {
+                    warn!("[PET-DEBUG]   Filtered out by should_search: {:?}", p);
+                }
+                should_search
             })
-            .filter(|p| !paths_to_search_first.contains(p))
+            .filter(|p| {
+                let dominated = paths_to_search_first.contains(p);
+                if dominated {
+                    warn!("[PET-DEBUG]   Already in priority list, skipping: {:?}", p);
+                }
+                !dominated
+            })
         {
+            warn!("[PET-DEBUG]   >>> Scanning subdirectory: {:?}", folder);
             find_python_environments(vec![folder], reporter, locators, true, &[]);
         }
+    } else {
+        warn!("[PET-DEBUG] ERROR: Could not read_dir {:?}", workspace_folder);
     }
+    warn!("[PET-DEBUG] === Done scanning {:?} ===", workspace_folder);
 }
 
 fn find_python_environments(
@@ -349,25 +377,17 @@ fn find_python_environments_in_paths_with_locators(
 ) {
     for path in paths {
         let executables = if is_workspace_folder {
-            // If we're in a workspace folder, then we only need to look for bin/python or bin/python.exe
-            // As workspace folders generally have either virtual env or conda env or the like.
-            // They will not have environments that will ONLY have a file like `bin/python3`.
-            // I.e. bin/python will almost always exist.
-
-            // Paths like /Library/Frameworks/Python.framework/Versions/3.10/bin can end up in the current PATH variable.
-            // Hence do not just look for files in a bin directory of the path.
             if let Some(executable) = find_executable(&path) {
+                warn!("[PET-DEBUG]     find_executable({:?}) => {:?}", path, executable);
                 vec![executable]
             } else {
+                warn!("[PET-DEBUG]     find_executable({:?}) => NONE", path);
                 vec![]
             }
         } else {
-            // Paths like /Library/Frameworks/Python.framework/Versions/3.10/bin can end up in the current PATH variable.
-            // Hence do not just look for files in a bin directory of the path.
             find_executables(path)
                 .into_iter()
                 .filter(|p| {
-                    // Exclude python2 on macOS
                     if std::env::consts::OS == "macos" {
                         return p.to_str().unwrap_or_default() != "/usr/bin/python2";
                     }

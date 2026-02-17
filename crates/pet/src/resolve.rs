@@ -27,6 +27,7 @@ pub fn resolve_environment(
     locators: &Arc<Vec<Arc<dyn Locator>>>,
     os_environment: &dyn Environment,
 ) -> Option<ResolvedEnvironment> {
+    warn!("[PET-DEBUG] resolve_environment called with: {:?} (is_dir={}, is_file={})", executable, executable.is_dir(), executable.is_file());
     // First check if executable is actually a file or a path.
     let mut executable = executable.to_owned();
     if executable.is_dir() {
@@ -38,8 +39,12 @@ pub fn resolve_environment(
             executable.metadata(),
         );
         executable = match find_executable(&executable) {
-            Some(exe) => exe,
+            Some(exe) => {
+                warn!("[PET-DEBUG]   find_executable in dir => {:?}", exe);
+                exe
+            }
             None => {
+                warn!("[PET-DEBUG]   find_executable in dir => NONE, falling through with dir path");
                 warn!("Could not find Python executable in {:?}", executable);
                 executable
             }
@@ -51,6 +56,7 @@ pub fn resolve_environment(
     }
     // First check if this is a known environment
     let env = PythonEnv::new(executable.to_owned(), None, None);
+    warn!("[PET-DEBUG]   PythonEnv created: exe={:?} prefix={:?}", env.executable, env.prefix);
     trace!(
         "In resolve_environment, looking for Python Env {:?} in {:?}",
         env,
